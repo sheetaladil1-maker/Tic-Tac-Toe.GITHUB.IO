@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tic Tac Toe Online</title>
+<style>
+  body {
+    font-family: 'Press Start 2P', cursive;
+    background: radial-gradient(circle, #001f00, #000);
+    color: #0f0;
+    text-align: center;
+    margin: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .container {
+    text-align: center;
+    background: rgba(0,255,0,0.1);
+    padding: 20px;
+    border-radius: 15px;
+    box-shadow: 0 0 15px #00ff88;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, 100px);
+    grid-gap: 8px;
+    margin: 20px auto;
+  }
+  .cell {
+    width: 100px; height: 100px;
+    font-size: 2.5em;
+    display: flex; align-items: center; justify-content: center;
+    background: #002200;
+    color: #0f0;
+    border: 2px solid #00ff88;
+    cursor: pointer;
+    border-radius: 8px;
+    transition: 0.2s;
+  }
+  .cell:hover { background: #004400; }
+  #confettiCanvas {
+    position: fixed; top:0; left:0; width:100%; height:100%; pointer-events:none;
+  }
+  button {
+    background: #00ff88;
+    color: #000;
+    border: none;
+    font-weight: bold;
+    padding: 10px 18px;
+    border-radius: 10px;
+    margin: 8px;
+    cursor: pointer;
+    transition: 0.2s;
+  }
+  button:hover { background: #00ffa2; }
+  #gameArea { display: none; }
+  #scoreboard { margin-top: 15px; }
+</style>
+</head>
+<body>
+<canvas id="confettiCanvas"></canvas>
+
+<div id="lobby" class="container">
+  <h2>🎮 Tic Tac Toe Online</h2>
+  <button id="createRoom">Create Room</button>
+  <div id="roomCreated" style="display:none;">
+    <p>Room ID: <span id="roomIdText"></span></p>
+    <button id="copyRoomId">Copy Room ID</button>
+  </div>
+  <input type="text" id="joinRoomId" placeholder="Enter Room ID">
+  <button id="joinRoom">Join Room</button>
+</div>
+
+<div id="gameArea" class="container">
+  <h3 id="roomDisplay"></h3>
+  <div class="grid" id="grid"></div>
+  <h3 id="status"></h3>
+  <div id="scoreboard">
+    <p>Player X Wins: <span id="scoreX">0</span> | Player O Wins: <span id="scoreO">0</span></p>
+  </div>
+  <button id="restart">Restart Game</button>
+</div>
+
+<!-- Sounds -->
+<audio id="clickSound" src="https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg"></audio>
+<audio id="winSound" src="https://actions.google.com/sounds/v1/cartoon/concussive_hit_guitar_boing.ogg"></audio>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+  import { getDatabase, ref, set, onValue, get } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyAVobI_OrHK0pkDdlN6rDwHx1lQlqm0nDU",
+    authDomain: "super-over-cricket-3c05b.firebaseapp.com",
+    projectId: "super-over-cricket-3c05b",
+    databaseURL: "https://super-over-cricket-3c05b-default-rtdb.firebaseio.com/",
+    storageBucket: "super-over-cricket-3c05b.firebasestorage.app",
+    messagingSenderId: "878300066307",
+    appId: "1:878300066307:web:f74d6b103f300b75345436"
+  };
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  const grid = document.getElementById('grid');
+  const status = document.getElementById('status');
+  const clickSound = document.getElementById('clickSound');
+  const winSound = document.getElementById('winSound');
+  const confettiCanvas = document.getElementById('confettiCanvas');
+
+  let roomId = null, playerSymbol = null, gameState = Array(9).fill(""), turn = "X";
+  let scoreX = 0, scoreO = 0;
+
+  // UI
+  document.getElementById('createRoom').onclick = async () => {
+    roomId = Math.floor(1000 + Math.random() * 9000);
+    playerSymbol = "X";
+    await set(ref(db, 'rooms/' + roomId), { board: Array(9).fill(""), turn:"X", winner:null });
+    document.getElementById('roomCreated').style.display = 'block';
+    document.getElementById('roomIdText').innerText = roomId;
+  };
+
+  document.getElementById('copyRoomId').onclick = () => {
+    const id = document.getElementById('roomIdText').innerText;
+    if(id){
+      navigator.clipboard.writeText(id);
+      alert("Room ID copied!");
+    }
+  };
+
+  document.getElementById('joinRoom').onclick = async () => {
+    const joinId = document.getElementById('joinRoomId').value.trim();
+    const roomSnap = await get(ref(db, 'rooms/' + joinId));
+    if (roomSnap.exists()) {
+      roomId = joinId;
+      playerSymbol = "O";
+      startGame();
+    } else {
+      alert("Room not found!");
+    }
+  };
+
+  function startGame() {
+    document.getElementById('lobby').style.display = 'none';
+    document.getElementById('gameArea').style.display = 'block';
+    document.getElementById('roomDisplay').innerText = "Room #" + roomId;
+    createBoard();
+    onValue(ref(db, 'rooms/' + roomId), (snapshot) => {
+      const data = snapshot.val();
+      if (!data) return;
+      gameState = data.board;
+      turn = data.turn;
+      renderBoard();
+      if (data.winner) handleWin(data.winner);
+    });
+  }
+
+  function createBoard() {
+    grid.innerHTML = '';
+    for (let i = 0; i < 9; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.onclick = () => makeMove(i);
+      grid.appendChild(cell);
+    }
+  }
+
+  async function makeMove(i) {
+    clickSound.play();
+    if (turn !== playerSymbol || gameState[i] !== "") return;
+    gameState[i] = playerSymbol;
+    const winner = checkWinner();
+    const nextTurn = playerSymbol === "X" ? "O" : "X";
+    await set(ref(db, 'rooms/' + roomId), {
+      board: gameState,
+      turn: winner ? null : nextTurn,
+      winner: winner
+    });
+  }
+
+  function renderBoard() {
+    const cells = grid.querySelectorAll('.cell');
+    cells.forEach((c, i) => c.textContent = gameState[i]);
+    status.textContent = turn ? (turn === playerSymbol ? "Your Turn" : "Opponent's Turn") : "";
+  }
+
+  function checkWinner() {
+    const wins = [
+      [0,1,2],[3,4,5],[6,7,8],
+      [0,3,6],[1,4,7],[2,5,8],
+      [0,4,8],[2,4,6]
+    ];
+    for (const [a,b,c] of wins) {
+      if (gameState[a] && gameState[a] === gameState[b] && gameState[a] === gameState[c]) return gameState[a];
+    }
+    if (!gameState.includes("")) return "Draw";
+    return null;
+  }
+
+  function handleWin(winner) {
+    winSound.play();
+    triggerConfetti();
+    if (winner === "X") scoreX++; else if (winner === "O") scoreO++;
+    document.getElementById('scoreX').innerText = scoreX;
+    document.getElementById('scoreO').innerText = scoreO;
+    status.innerText = winner === "Draw" ? "It's a Draw!" : `${winner} Wins!`;
+  }
+
+  document.getElementById('restart').onclick = async () => {
+    await set(ref(db, 'rooms/' + roomId), { board: Array(9).fill(""), turn:"X", winner:null });
+  };
+
+  // Confetti Effect
+  function triggerConfetti(){
+    const ctx = confettiCanvas.getContext("2d");
+    const pieces = Array.from({length:150}, () => ({
+      x: Math.random()*innerWidth,
+      y: Math.random()*innerHeight,
+      c: `hsl(${Math.random()*360},100%,50%)`,
+      s: Math.random()*8,
+      v: Math.random()*4+1
+    }));
+    function animate(){
+      ctx.clearRect(0,0,innerWidth,innerHeight);
+      pieces.forEach(p => {
+        ctx.fillStyle=p.c; ctx.fillRect(p.x,p.y,p.s,p.s);
+        p.y+=p.v; if(p.y>innerHeight)p.y=0;
+      });
+      requestAnimationFrame(animate);
+    }
+    animate();
+    setTimeout(()=>ctx.clearRect(0,0,innerWidth,innerHeight), 4000);
+  }
+</script>
+</body>
+</html>
